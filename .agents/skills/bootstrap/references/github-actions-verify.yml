@@ -1,0 +1,38 @@
+name: verify
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.20"
+      - name: Install the OpenSpec CLI
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            npm install --global @fission-ai/openspec
+          else
+            npm install --global --prefix "$HOME/.local" @fission-ai/openspec
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          fi
+      - name: Enable the commit gate
+        shell: bash
+        run: git config core.hooksPath .githooks
+      - name: Verify
+        shell: bash
+        run: bash scripts/verify.sh
