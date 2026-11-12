@@ -1,0 +1,92 @@
+// Tests for the invariant check. Run with `node --test
+// scripts/check-change.test.mjs`, or through `bash scripts/verify.sh`.
+//
+// What is worth proving: the marker scan reads source and never a build
+// artifact, and it still reads a new source file nobody has committed yet. A
+// compiled binary carries the words its source used, so a project that builds
+// once must not fail every commit after it (ADR 0003 in a copy that hit this).
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, cp, rm } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const script = path.join(here, 'check-change.sh');
+
+function git(cwd, ...args) {
+  const result = spawnSync(
+    'git',
+    ['-c', 'user.email=t@example.com', '-c', 'user.name=T', '-c', 'commit.gpgsign=false', ...args],
+    { cwd, encoding: 'utf8' },
+  );
+  assert.equal(result.status, 0, `git ${args.join(' ')} failed: ${result.stderr}`);
+  return result.stdout.trim();
+}
+
+// A repository with the contract documents the check expects, a build directory
+// git ignores, and one committed binary. Only the marker section is asserted on,
+// so the rest is the least that keeps the script from stopping early.
+async function fixture({ source }) {
+  const root = await mkdtemp(path.join(tmpdir(), 'check-change-'));
+  await mkdir(path.join(root, 'scripts'), { recursive: true });
+  await mkdir(path.join(root, 'adr'), { recursive: true });
+  await mkdir(path.join(root, 'src'), { recursive: true });
+  await mkdir(path.join(root, 'target/debug'), { recursive: true });
+  await mkdir(path.join(root, 'target/generated'), { recursive: true });
+
+  await cp(script, path.join(root, 'scripts/check-change.sh'));
+  await writeFile(path.join(root, '.gitignore'), '/target\n');
+  await writeFile(path.join(root, 'AGENTS.md'), '# AGENTS\n');
+  await writeFile(path.join(root, 'CHANGELOG.md'), '# Changelog\n\n## Unreleased\n');
+  await writeFile(path.join(root, 'CONVENTIONS.md'), '# Conventions\n');
+  await writeFile(path.join(root, 'REPO-FACTS.md'), '# Repo facts\n');
+  await writeFile(path.join(root, 'adr/README.md'), '# ADR\n');
+
+  await writeFile(path.join(root, 'src/new.rs'), source);
+
+  // A binary, the way a debug build leaves one: grep calls it binary because of
+  // the NUL byte, and its strings carry the marker.
+  await writeFile(
+    path.join(root, 'target/debug/app.pdb'),
+    Buffer.concat([Buffer.from([0x00, 0x01, 0x02]), Buffer.from('\n// shortcut: prologue\n')]),
+  );
+  // Generated text, the way a bundler leaves one: not binary, so only the
+  // ignore file keeps it out of the scan.
+  await writeFile(path.join(root, 'target/generated/out.js'), 'var x = "shortcut: prologue";\n');
+
+  // A committed binary is not ignored, so only the binary guard keeps it out.
+  await mkdir(path.join(root, 'assets'), { recursive: true });
+  await writeFile(
+    path.join(root, 'assets/blob.bin'),
+    Buffer.concat([Buffer.from([0x00]), Buffer.from('shortcut: prologue\n')]),
+  );
+
+  git(root, 'init', '-q', '-b', 'main', '.');
+  git(root, 'add', '-A');
+  git(root, 'commit', '-qm', 'one');
+
+  const result = spawnSync('bash', ['scripts/check-change.sh'], { cwd: root, encoding: 'utf8' });
+  await rm(root, { recursive: true, force: true });
+  assert.notEqual(result.status, null, 'the check did not run');
+  return result.stdout;
+}
+
+const TRIGGERED = '// shortcut: single user only, add a queue when a second one appears\n';
+const UNTRIGGERED = '// shortcut: single user only\n';
+
+test('a marker in a build artifact is not a marker', async () => {
+  const out = await fixture({ source: TRIGGERED });
+  assert.match(out, /ok\s+1 shortcut markers carry a trigger/);
+  assert.doesNotMatch(out, /target[/\\]/, 'a build directory reached the scan');
+  assert.doesNotMatch(out, /blob\.bin/, 'a committed binary reached the scan');
+});
+
+test('a marker with no upgrade trigger still fails, in a new source file', async () => {
+  const out = await fixture({ source: UNTRIGGERED });
+  assert.match(out, /FAIL shortcut marker with no upgrade trigger: \.\/src\/new\.rs/);
+  assert.doesNotMatch(out, /target[/\\]/, 'a build directory reached the scan');
+});
