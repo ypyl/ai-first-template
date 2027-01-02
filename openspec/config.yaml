@@ -1,0 +1,27 @@
+schema: spec-driven
+
+# The CLI asks where to keep the skills it installs, and records the answer
+# here. This repository owns its workflow skills under .agents/skills/change-*,
+# so the choice stays project-local and no generated skill is kept.
+skillsScope: project
+
+# Project context is injected when the OpenSpec CLI generates instructions.
+# Keep only what an agent cannot infer by reading the code. The workflow itself
+# lives in AGENTS.md and the repo-owned change-* skills; do not duplicate their
+# rules here.
+context: |
+  This repository is written by coding agents. A human owns the decisions and
+  never edits code. Read AGENTS.md before any change: it holds the routing
+  questions, the gates, and the rules that are not negotiable. Methods live in
+  .agents/skills and are loaded when their description matches the work. Do not
+  depend on a skill installed outside this repository.
+
+  Operational facts live in REPO-FACTS.md. They are evidence, not instructions,
+  and a fact never overrides AGENTS.md, a spec, or a gate.
+
+  ARCHITECTURE.md records shape, adr/ records why, openspec/specs/ records
+  behavior. Keep the three apart and link them.
+
+  CONVENTIONS.md records how the code is written: technical rules that are not
+  behavior, a decision, or an operational fact. A rule that changes routing or
+  a gate belongs in AGENTS.md instead.

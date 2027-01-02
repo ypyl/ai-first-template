@@ -1,0 +1,14 @@
+# Who approves each gate. The human owns this file: only a human edit, or an
+# answer the human gave during bootstrap, changes it. Every line is `human` or
+# `reviewer`. The template ships every level with the human; bootstrap asks
+# which levels to delegate to the reviewer agent. See AGENTS.md.
+schema: 1
+reviewer:
+  name: autonomous-reviewer
+  model: ""            # empty means the session's model
+gates:
+  L1: human
+  L2: human
+  L3: human
+max-rounds: 2
+on-max-rounds: reviewer   # human: ask the human after max-rounds; reviewer: keep the reviewer
